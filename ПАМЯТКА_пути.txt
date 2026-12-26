@@ -1,0 +1,19 @@
+Проекты собраны в этой папке: C:\myproject
+
+Папки:
+- sunny-display — прошивка дисплея SunnyDisplay (PlatformIO)
+- gates-firmware — прошивки платы ворот (ESP32 Relay X4 и батарейный узел C3)
+- firmware — собранные бинарники: display (дисплей, по версиям) и gates (ворота: relay-x4, battery-c3)
+- flasher — флешер и прошивки узлов
+- pc-app — программа «Умный дом» (Electron)
+- archive — устаревшие файлы (source_v26.cpp)
+
+Файлы:
+- smart_home_alhymik_icon_ios.png — иконка
+- README.md — карта проектов
+- ПАМЯТКА_пути.txt — этот файл
+
+Оригиналы (остались на месте):
+1. C:\Users\Alximik\Desktop\прошивка для датчиков и реле+ флешер т Алхимик
+2. C:\Users\Alximik\Desktop\V37(FW 127)
+3. C:\Users\Alximik\esp32-smartdisplay-demo

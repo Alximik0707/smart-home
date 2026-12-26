@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="ru" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; img-src 'self' data:">
+  <title>УМНЫЙ ДОМ АЛХИМИК</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div class="app">
+    <aside class="sidebar">
+      <div class="brand">
+        <img class="logo" src="logo.png" alt="Умный дом">
+        <div>
+          <h1>Умный дом</h1>
+          <p class="status-line" id="brandSub">поиск платы…</p>
+          <p class="version" id="brandVersion"></p>
+        </div>
+        <button class="icon-btn sm" id="btnSidebarToggle" type="button" title="Свернуть меню">◀</button>
+      </div>
+
+      <nav class="nav" id="nav"></nav>
+
+      <div class="side-head" id="roomsHead" title="Свернуть/развернуть список комнат">
+        <span>Комнаты <span class="collapse-arrow">▾</span></span>
+        <button class="icon-btn sm" id="btnAddRoom" type="button" title="Добавить комнату">＋</button>
+      </div>
+      <nav id="roomList" class="room-list"></nav>
+
+      <div class="side-status" id="sideStatus"></div>
+    </aside>
+
+    <main class="main">
+      <header class="topbar">
+        <div class="topbar-title">
+          <h2 id="viewTitle">Панель</h2>
+          <p id="viewSub" class="muted"></p>
+        </div>
+        <div class="topbar-actions" id="topActions">
+          <div class="status-dropdown" id="statusDropdown">
+            <button class="btn ghost sm" id="btnStatus" type="button" title="Состояние связи и сервисов">● Статус ▾</button>
+            <div class="status-popover" id="statusPopover">
+              <span class="pill" id="pillBoard">Плата</span>
+              <span class="pill" id="pillWifi">Wi-Fi</span>
+              <span class="pill" id="pillMqtt">MQTT</span>
+              <span class="pill" id="pillEsp">ESP-NOW</span>
+            </div>
+          </div>
+          <button class="icon-btn" id="btnFind" type="button" title="Найти плату в сети и обновить данные">⟳</button>
+          <button class="icon-btn" id="btnTheme" type="button" title="Сменить тему">🌙</button>
+          <button class="btn ghost" id="btnEditMode" type="button">🔒 Настройка</button>
+          <button class="btn ghost" id="btnSettings" type="button">⚙ Настройки</button>
+          <button class="btn primary" id="btnAddDevice" type="button">＋ Плитка</button>
+        </div>
+      </header>
+      <section id="content" class="content"></section>
+    </main>
+  </div>
+
+  <div id="modalRoot"></div>
+  <div id="busyRoot"></div>
+  <div id="toast" class="toast" role="status"></div>
+  <script src="app.js"></script>
+</body>
+</html>

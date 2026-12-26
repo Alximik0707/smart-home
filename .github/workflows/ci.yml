@@ -1,0 +1,41 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  pc-app:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install dependencies
+        working-directory: pc-app
+        run: npm ci
+      - name: Unit tests
+        working-directory: pc-app
+        run: npm test
+
+  firmware:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.x"
+      - name: Install PlatformIO
+        run: pip install -U platformio
+      # sunny-display ведётся отдельным git-репозиторием и не входит в корневой.
+      # Шаг сработает, если папку добавят в корневой репозиторий (например, подмодулем).
+      - name: Build SunnyDisplay
+        if: ${{ hashFiles('sunny-display/platformio.ini') != '' }}
+        working-directory: sunny-display
+        run: pio run -e esp32-8048S070N
+      - name: Build gates
+        working-directory: gates-firmware
+        run: pio run -e gates-relay-x4 -e gate2-battery

@@ -1,0 +1,16 @@
+# Вложенный репозиторий прошивки дисплея (ведётся отдельно)
+sunny-display/
+
+# Сборка и зависимости
+.pio/
+node_modules/
+pc-app/dist/
+pc-app/releases/
+pc-app/test/shots/
+
+# Тяжёлые двоичные файлы флешера
+flasher/*.exe
+flasher/**/*.elf
+flasher/**/*.map
+
+*.log
