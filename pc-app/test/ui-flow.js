@@ -7,7 +7,7 @@
  *   ./node_modules/electron/dist/electron.exe test/ui-flow.js
  */
 
-const { app, BrowserWindow } = require('electron');
+const { app, BrowserWindow, ipcMain } = require('electron');
 const { startMock } = require('./mock-esp');
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -305,6 +305,32 @@ async function main() {
     await js("typeof window.espApi.downloadUpdate === 'function' && typeof window.espApi.onUpdateProgress === 'function'"),
     'в интерфейсе есть скачивание установки обновления',
   );
+  {
+    /* Подмена ответов для проверки автоматического обновления без сети. */
+    ipcMain.removeHandler('app:checkUpdate');
+    ipcMain.handle('app:checkUpdate', async () => ({
+      ok: true,
+      data: {
+        configured: true,
+        current: '1.0.0',
+        latest: '9.9.9',
+        available: true,
+        url: 'https://example.com/release',
+        installer: { name: 'Setup.9.9.9.exe', url: 'https://example.com/Setup.9.9.9.exe', size: 100 },
+      },
+    }));
+    let dlCalled = false;
+    ipcMain.removeHandler('app:downloadUpdate');
+    ipcMain.handle('app:downloadUpdate', async () => {
+      dlCalled = true;
+      return { ok: true, data: { started: true, name: 'Setup.9.9.9.exe', version: '9.9.9' } };
+    });
+    await js("document.querySelector('#aboutUpdate').click()");
+    await waitFor("document.querySelector('#aboutUpdateStatus').textContent.includes('запущен')", 'автоматическое скачивание обновления');
+    ok(dlCalled, 'обновление скачивается сразу после проверки');
+    const st = await js("document.querySelector('#aboutUpdateStatus').textContent");
+    ok(/9\.9\.9/.test(st) && !/Открыть/.test(st), 'страница релиза не открывается, а сразу идёт обновление');
+  }
   await js("document.querySelector('.modal [data-close]').click()");
   await sleep(150);
 

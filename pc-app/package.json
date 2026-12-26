@@ -1,7 +1,7 @@
 {
   "name": "smarthome-desktop",
   "productName": "Умный дом",
-  "version": "1.0.13",
+  "version": "1.0.14",
   "private": true,
   "description": "Настольная программа умного дома для панели SunnyDisplay (ESP32): MQTT, ESP-NOW, локальная сеть",
   "author": "Alximik",
