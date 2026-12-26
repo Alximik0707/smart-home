@@ -110,6 +110,29 @@ function pickInstallerAsset(assets) {
   };
 }
 
+/* Из файлов релиза выбираем прошивку платы: display...bin или gates...bin (кроме батарейного узла). */
+function pickFirmwareAsset(assets, kind) {
+  const list = Array.isArray(assets) ? assets : [];
+  const bins = list.filter(
+    (a) =>
+      a &&
+      typeof a.name === 'string' &&
+      typeof a.browser_download_url === 'string' &&
+      /^https?:\/\//i.test(a.browser_download_url) &&
+      /\.bin$/i.test(a.name),
+  );
+  const pick =
+    kind === 'gates'
+      ? bins.find((a) => /^gates/i.test(a.name) && !/batter/i.test(a.name))
+      : bins.find((a) => /^display/i.test(a.name));
+  if (!pick) return null;
+  return {
+    name: safeFileName(pick.name, kind === 'gates' ? 'gates.bin' : 'display.bin'),
+    url: pick.browser_download_url,
+    size: Number(pick.size) || 0,
+  };
+}
+
 /* Скачивает файл по ссылке (с переадресацией GitHub) и сообщает о прогрессе. */
 function downloadFile(url, dest, { onProgress, maxRedirects = 5, timeout = 30000 } = {}) {
   return new Promise((resolve, reject) => {
@@ -192,6 +215,18 @@ function downloadFile(url, dest, { onProgress, maxRedirects = 5, timeout = 30000
   });
 }
 
+/* Скачивает прошивку платы в папку dir. */
+async function downloadFirmware({ firmware, dir, onProgress, download = downloadFile } = {}) {
+  if (!firmware || !firmware.url) throw new Error('В релизе нет файла прошивки');
+  const name = safeFileName(firmware.name, 'firmware.bin');
+  if (!/\.bin$/i.test(name)) throw new Error('Файл прошивки должен иметь расширение .bin');
+  if (!dir) throw new Error('Не указана папка для скачивания');
+  await fs.promises.mkdir(dir, { recursive: true });
+  const dest = path.join(dir, name);
+  const res = await download(firmware.url, dest, { onProgress });
+  return { path: dest, name, bytes: res && res.bytes ? res.bytes : undefined };
+}
+
 /* Скачивает установщик обновления в папку dir. */
 async function downloadUpdate({ installer, dir, onProgress, download = downloadFile } = {}) {
   if (!installer || !installer.url) throw new Error('В релизе нет установщика обновления');
@@ -223,6 +258,10 @@ async function checkForUpdate({ current, repo, request = httpsGetJson }) {
     notes: rel.notes,
     publishedAt: rel.publishedAt,
     installer: pickInstallerAsset(res.json && res.json.assets),
+    firmwares: {
+      display: pickFirmwareAsset(res.json && res.json.assets, 'display'),
+      gates: pickFirmwareAsset(res.json && res.json.assets, 'gates'),
+    },
   };
 }
 
@@ -233,8 +272,10 @@ module.exports = {
   buildLatestUrl,
   parseRelease,
   pickInstallerAsset,
+  pickFirmwareAsset,
   safeFileName,
   downloadFile,
   downloadUpdate,
+  downloadFirmware,
   checkForUpdate,
 };

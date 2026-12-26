@@ -55,7 +55,20 @@ contextBridge.exposeInMainWorld('espApi', {
   setPrefs: call('app:setPrefs'),
   checkUpdate: call('app:checkUpdate'),
   downloadUpdate: call('app:downloadUpdate'),
+  updateFirmware: call('app:updateFirmware'),
   openUrl: call('app:openUrl'),
+
+  onFwProgress: (cb) => {
+    const listener = (_evt, p) => {
+      try {
+        cb(p);
+      } catch {
+        /* ignore */
+      }
+    };
+    ipcRenderer.on('app:fwProgress', listener);
+    return () => ipcRenderer.removeListener('app:fwProgress', listener);
+  },
 
   onUpdateProgress: (cb) => {
     const listener = (_evt, p) => {

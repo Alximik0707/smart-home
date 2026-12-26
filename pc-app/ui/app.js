@@ -2224,11 +2224,22 @@ function openSettingsModal() {
     </div>
 
     <div class="tp-block">
-      <h4>Обновление прошивки</h4>
-      <p class="hint">Текущая версия прошивки SunnyDisplay: <b>${esc((S.status && S.status.fw) || 'не определяется — на плате старая прошивка')}</b>. Выберите файл firmware.bin и загрузите на плату. После загрузки плата перезагрузится.</p>
+      <h4>Обновление прошивки дисплея</h4>
+      <p class="hint">Текущая версия прошивки SunnyDisplay: <b>${esc((S.status && S.status.fw) || 'не определяется — на плате старая прошивка')}</b>. Кнопка «Обновить дисплей из релиза» скачает свежую прошивку из последнего релиза GitHub и зальёт её по Wi-Fi. Или выберите файл firmware.bin вручную. После загрузки плата перезагрузится.</p>
       <div class="form-actions">
+        <button class="btn primary" type="button" id="setFwRelease">Обновить дисплей из релиза</button>
         <button class="btn ghost" type="button" id="setFwUpdate">Выбрать файл и обновить</button>
         <span class="hint" id="setFwStatus"></span>
+      </div>
+    </div>
+
+    <div class="tp-block">
+      <h4>Обновление прошивки ворот</h4>
+      <p class="hint">Плата ворот (ESP32 Relay X4) обновляется по Wi-Fi: укажите её IP-адрес, и программа зальёт свежую прошивку из последнего релиза GitHub. Настройки платы сохранятся. Батарейный узел ворот обновляется только по проводу — у него нет Wi-Fi.</p>
+      <div class="form-actions">
+        <label class="field" style="max-width:220px;margin:0"><span>IP платы ворот</span><input id="setGatesIp" placeholder="192.168.1.50" autocomplete="off"></label>
+        <button class="btn primary" type="button" id="setGatesRelease">Обновить ворота из релиза</button>
+        <span class="hint" id="setGatesFwStatus"></span>
       </div>
     </div>
 
@@ -2269,10 +2280,12 @@ function openSettingsModal() {
   openModal(html, (modal) => {
     const prefAutostart = $('#setAutostart', modal);
     const prefNotify = $('#setNotify', modal);
+    const prefGatesIp = $('#setGatesIp', modal);
     api('getPrefs')
       .then((prefs) => {
         if (prefAutostart) prefAutostart.checked = !!(prefs && prefs.autostart);
         if (prefNotify) prefNotify.checked = !prefs || prefs.notifications !== false;
+        if (prefGatesIp) prefGatesIp.value = (prefs && prefs.gatesIp) || '';
       })
       .catch(() => { if (prefNotify) prefNotify.checked = true; });
     const savePref = async (patch, msg) => {
@@ -2320,6 +2333,47 @@ function openSettingsModal() {
         toast(err.message);
       }
     });
+
+    const releaseFirmware = async (target, status, btn) => {
+      const gatesInput = target === 'gates' ? $('#setGatesIp', modal) : null;
+      if (gatesInput) {
+        try {
+          await api('setPrefs', { gatesIp: gatesInput.value.trim() });
+        } catch (err) {
+          toast(err.message);
+          return;
+        }
+      }
+      btn.disabled = true;
+      status.textContent = 'Поиск прошивки в последнем релизе…';
+      const off =
+        window.espApi && typeof window.espApi.onFwProgress === 'function'
+          ? window.espApi.onFwProgress((p) => {
+              if (!p) return;
+              if (p.phase === 'download') status.textContent = `Скачивание прошивки… ${p.percent || 0}%`;
+              else if (p.phase === 'flash') status.textContent = 'Заливка прошивки на плату… не выключайте питание';
+            })
+          : () => {};
+      try {
+        const res = await api('updateFirmware', { target });
+        status.textContent = `Прошивка ${res && res.name ? res.name : ''} залита, плата перезагружается…`;
+        toast(target === 'gates' ? 'Прошивка ворот обновлена' : 'Прошивка дисплея обновлена', 'ok');
+      } catch (err) {
+        status.textContent = '';
+        toast(err.message);
+      } finally {
+        off();
+        btn.disabled = false;
+      }
+    };
+    const fwReleaseBtn = $('#setFwRelease', modal);
+    if (fwReleaseBtn) {
+      fwReleaseBtn.addEventListener('click', () => releaseFirmware('display', $('#setFwStatus', modal), fwReleaseBtn));
+    }
+    const gatesReleaseBtn = $('#setGatesRelease', modal);
+    if (gatesReleaseBtn) {
+      gatesReleaseBtn.addEventListener('click', () => releaseFirmware('gates', $('#setGatesFwStatus', modal), gatesReleaseBtn));
+    }
 
     const sdFiles = $('#setSdFiles', modal);
     const sdRefresh = async () => {

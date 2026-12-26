@@ -58,6 +58,32 @@ function httpRequest({ host, port = 80, path, method = 'GET', body = null, timeo
   });
 }
 
+/* Заливка прошивки файлом .bin на плату по адресу и порту (POST /update). */
+async function uploadFirmwareTo(host, port, filePath, { timeout = 300000 } = {}) {
+  const data = await fs.promises.readFile(filePath);
+  const boundary = '----SmartHomeBoundary' + Math.random().toString(36).slice(2);
+  const fileName = path.basename(filePath);
+  const head = Buffer.from(
+    `--${boundary}\r\nContent-Disposition: form-data; name="update"; filename="${fileName}"\r\nContent-Type: application/octet-stream\r\n\r\n`,
+    'utf8',
+  );
+  const tail = Buffer.from(`\r\n--${boundary}--\r\n`, 'utf8');
+  const body = Buffer.concat([head, data, tail]);
+  const r = await httpRequest({
+    host,
+    port: port || 80,
+    path: '/update',
+    method: 'POST',
+    body,
+    timeout,
+    headers: { 'Content-Type': `multipart/form-data; boundary=${boundary}` },
+  });
+  const text = String(r.text || '').trim();
+  if (r.status !== 200) throw new Error(text || `Плата ответила кодом ${r.status}`);
+  if (!/^ok\b/i.test(text)) throw new Error('Плата не приняла прошивку: ' + (text || 'нет ответа'));
+  return text;
+}
+
 /* ================= разбор HTML платы ================= */
 
 function reEsc(s) {
@@ -826,26 +852,7 @@ class EspClient {
 
   async uploadFirmware(filePath) {
     if (!this.ip) throw new Error('Плата не найдена');
-    const data = fs.readFileSync(filePath);
-    const boundary = '----SmartHomeBoundary' + Math.random().toString(36).slice(2);
-    const fileName = path.basename(filePath);
-    const head = Buffer.from(
-      `--${boundary}\r\nContent-Disposition: form-data; name="update"; filename="${fileName}"\r\nContent-Type: application/octet-stream\r\n\r\n`,
-      'utf8',
-    );
-    const tail = Buffer.from(`\r\n--${boundary}--\r\n`, 'utf8');
-    const body = Buffer.concat([head, data, tail]);
-    const r = await httpRequest({
-      host: this.ip,
-      port: this.port,
-      path: '/update',
-      method: 'POST',
-      body,
-      timeout: 300000,
-      headers: { 'Content-Type': `multipart/form-data; boundary=${boundary}` },
-    });
-    if (r.status !== 200) throw new Error(r.text || `Плата ответила кодом ${r.status}`);
-    return r.text;
+    return uploadFirmwareTo(this.ip, this.port, filePath);
   }
 
   /* ---------- SD-карта ---------- */
@@ -1339,5 +1346,6 @@ module.exports = {
   parseScenPage,
   parseRulesPage,
   decodeHtml,
+  uploadFirmwareTo,
   sleep,
 };

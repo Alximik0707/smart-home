@@ -338,6 +338,28 @@ async function main() {
   await js("document.querySelector('#btnSettings').click()");
   await waitFor("!!document.querySelector('#setAutostart') && !!document.querySelector('#setNotify')", 'настройки программы в окне настроек');
   ok(true, 'в настройках есть автозапуск и уведомления');
+  await waitFor("!!document.querySelector('#setFwRelease') && !!document.querySelector('#setGatesRelease') && !!document.querySelector('#setGatesIp')", 'кнопки обновления прошивок из релиза');
+  ok(true, 'в настройках есть обновление прошивок дисплея и ворот из релиза');
+  {
+    const fwCalls = [];
+    ipcMain.removeHandler('app:updateFirmware');
+    ipcMain.handle('app:updateFirmware', async (_e, arg) => {
+      fwCalls.push(arg);
+      return {
+        ok: true,
+        data: { target: arg && arg.target, version: '1.0.14', name: arg && arg.target === 'gates' ? 'gates_relay-x4_v2-1.bin' : 'display_v1.30.bin' },
+      };
+    });
+    await js("document.querySelector('#setFwRelease').click()");
+    await waitFor("document.querySelector('#setFwStatus').textContent.includes('перезагружается')", 'обновление прошивки дисплея из релиза');
+    ok(fwCalls.length === 1 && fwCalls[0] && fwCalls[0].target === 'display', 'кнопка «Обновить дисплей из релиза» запускает заливку');
+    await js("(() => { const i = document.querySelector('#setGatesIp'); i.value = '127.0.0.1:18082'; document.querySelector('#setGatesRelease').click(); })()");
+    await waitFor("document.querySelector('#setGatesFwStatus').textContent.includes('перезагружается')", 'обновление прошивки ворот из релиза');
+    ok(fwCalls.length === 2 && fwCalls[1] && fwCalls[1].target === 'gates', 'кнопка «Обновить ворота из релиза» запускает заливку');
+    const prefs = await js("window.espApi.getPrefs()");
+    ok(prefs && prefs.ok && prefs.data && prefs.data.gatesIp === '127.0.0.1:18082', 'IP платы ворот сохраняется в настройках программы');
+    await js("window.espApi.setPrefs({ gatesIp: '' })");
+  }
   await js("document.querySelector('.modal [data-close]').click()");
 
   console.log(`\nUI OK: ${passed} проверок пройдено`);

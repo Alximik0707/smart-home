@@ -3,8 +3,8 @@
 const { app, BrowserWindow, ipcMain, Menu, shell, Tray, Notification, nativeImage, dialog } = require('electron');
 const path = require('node:path');
 const fs = require('node:fs');
-const { EspClient, discover, probeHost } = require('./esp');
-const { checkForUpdate, downloadUpdate } = require('./update');
+const { EspClient, discover, probeHost, uploadFirmwareTo } = require('./esp');
+const { checkForUpdate, downloadUpdate, downloadFirmware } = require('./update');
 const pkg = require('../package.json');
 
 const esp = new EspClient({
@@ -53,7 +53,20 @@ function saveSettings(patch) {
 
 function appPrefs() {
   const s = loadSettings();
-  return { autostart: !!s.autostart, notifications: s.notifications !== false };
+  return { autostart: !!s.autostart, notifications: s.notifications !== false, gatesIp: s.gatesIp || '' };
+}
+
+/* Адрес платы ворот: «192.168.1.50» или «192.168.1.50:8080». */
+function parseGatesAddr(raw) {
+  const s = String(raw || '').trim();
+  if (!/^[A-Za-z0-9][A-Za-z0-9.-]*(:\d{1,5})?$/.test(s)) {
+    throw new Error('Введите IP-адрес платы ворот, например 192.168.1.50');
+  }
+  const i = s.indexOf(':');
+  const host = i < 0 ? s : s.slice(0, i);
+  const port = i < 0 ? 80 : Number(s.slice(i + 1));
+  if (!(port >= 1 && port <= 65535)) throw new Error('Неверный порт платы ворот');
+  return { host, port };
 }
 
 function showMainWindow() {
@@ -179,6 +192,7 @@ handle('app:setPrefs', async (patch = {}) => {
     applyAutostart(!!p.autostart);
   }
   if ('notifications' in p) saveSettings({ notifications: !!p.notifications });
+  if ('gatesIp' in p) saveSettings({ gatesIp: String(p.gatesIp || '').trim().slice(0, 64) });
   if (rebuildTrayMenu) rebuildTrayMenu();
   return appPrefs();
 });
@@ -231,6 +245,53 @@ handle('app:downloadUpdate', async () => {
     app.quit();
   }, 1500);
   return { started: true, name: file.name, version: info.latest };
+});
+
+/* Обновление прошивки платы (дисплей или ворота) из последнего релиза GitHub. */
+handle('app:updateFirmware', async ({ target, gatesIp } = {}) => {
+  const kind = target === 'gates' ? 'gates' : target === 'display' ? 'display' : '';
+  if (!kind) throw new Error('Неизвестная плата для обновления');
+  let host;
+  let port;
+  if (kind === 'display') {
+    if (!esp.ip) throw new Error('Сначала подключитесь к плате дисплея');
+    host = esp.ip;
+    port = esp.port;
+  } else {
+    const addr = parseGatesAddr(gatesIp !== undefined ? gatesIp : loadSettings().gatesIp);
+    host = addr.host;
+    port = addr.port;
+  }
+  const info = await checkForUpdate({ current: app.getVersion(), repo: updateRepo() });
+  if (!info.configured) throw new Error('Проверка обновлений не настроена: укажите репозиторий GitHub в поле updateRepo файла package.json.');
+  const fw = info.firmwares && info.firmwares[kind];
+  if (!fw) throw new Error(kind === 'gates' ? 'В последнем релизе нет прошивки ворот' : 'В последнем релизе нет прошивки дисплея');
+  const send = (p) => {
+    if (win && !win.isDestroyed()) win.webContents.send('app:fwProgress', p);
+  };
+  const dir = path.join(app.getPath('temp'), 'smart-home-fw');
+  let lastSent = 0;
+  send({ phase: 'download', percent: 0, target: kind });
+  const file = await downloadFirmware({
+    firmware: fw,
+    dir,
+    onProgress: (p) => {
+      const now = Date.now();
+      if (p.percent !== lastSent || now - lastSent > 500) {
+        lastSent = p.percent;
+        send({ phase: 'download', percent: p.percent, target: kind });
+      }
+    },
+  });
+  try {
+    send({ phase: 'flash', percent: 100, target: kind });
+    if (kind === 'gates') await uploadFirmwareTo(host, port, file.path);
+    else await esp.uploadFirmware(file.path);
+    send({ phase: 'done', percent: 100, target: kind });
+    return { target: kind, version: info.version, name: file.name };
+  } finally {
+    fs.rm(file.path, { force: true }, () => {});
+  }
 });
 
 handle('app:openUrl', async (url) => {

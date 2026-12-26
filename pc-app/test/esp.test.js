@@ -450,6 +450,78 @@ async function main() {
       }
     }
 
+    /* ---------- обновление прошивок плат из релиза ---------- */
+    {
+      const { pickFirmwareAsset, downloadFirmware, checkForUpdate } = require('../electron/update');
+      const { uploadFirmwareTo } = require('../electron/esp');
+      const assets = [
+        { name: 'Setup.1.0.14.exe', browser_download_url: 'https://github.com/a/b/Setup.1.0.14.exe', size: 1000 },
+        { name: 'display_v1.30.bin', browser_download_url: 'https://github.com/a/b/display_v1.30.bin', size: 200 },
+        { name: 'gates_relay-x4_v2-1.bin', browser_download_url: 'https://github.com/a/b/gates_relay-x4_v2-1.bin', size: 300 },
+        { name: 'gates_battery-c3_v1.bin', browser_download_url: 'https://github.com/a/b/gates_battery-c3_v1.bin', size: 400 },
+      ];
+      eq(pickFirmwareAsset(assets, 'display'), { name: 'display_v1.30.bin', url: 'https://github.com/a/b/display_v1.30.bin', size: 200 }, 'выбор прошивки дисплея из релиза');
+      eq(pickFirmwareAsset(assets, 'gates'), { name: 'gates_relay-x4_v2-1.bin', url: 'https://github.com/a/b/gates_relay-x4_v2-1.bin', size: 300 }, 'выбор прошивки ворот (без батарейного узла)');
+      eq(pickFirmwareAsset([], 'display'), null, 'без прошивок в релизе выбор пустой');
+      eq(pickFirmwareAsset(null, 'gates'), null, 'пустой список файлов не ломает выбор прошивки');
+      const found = await checkForUpdate({
+        current: '1.0.14',
+        repo: 'Alximik/smart-home',
+        request: async () => ({ status: 200, json: { tag_name: 'v1.0.14', assets } }),
+      });
+      ok(found.firmwares && found.firmwares.display && found.firmwares.gates && found.installer, 'проверка релиза возвращает прошивки и установщик');
+
+      const payload = Buffer.alloc(8192, 3);
+      let uploads = 0;
+      let lastBody = null;
+      const srv = http.createServer((req, res) => {
+        if (req.url === '/update' && req.method === 'POST') {
+          const chunks = [];
+          req.on('data', (c) => chunks.push(c));
+          req.on('end', () => {
+            uploads++;
+            lastBody = Buffer.concat(chunks);
+            res.writeHead(200, { 'Content-Type': 'text/plain' });
+            res.end('OK');
+          });
+          return;
+        }
+        res.writeHead(404);
+        res.end();
+      });
+      await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+      const port = srv.address().port;
+      const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'smarthome-fw-'));
+      try {
+        const dl = await downloadFirmware({ firmware: { name: 'display_v1.30.bin', url: `http://127.0.0.1:${port}/missing.bin` }, dir: tmpDir }).catch((e) => e.message);
+        ok(/кодом 404/.test(String(dl)), 'ошибка скачивания прошивки сообщается понятно');
+        const dlBad = await downloadFirmware({ firmware: { name: 'notes.txt', url: 'https://github.com/a/b/notes.txt' }, dir: tmpDir }).catch((e) => e.message);
+        ok(/\.bin/.test(String(dlBad)), 'не-.bin файл не принимается за прошивку');
+        const dlNone = await downloadFirmware({ firmware: null, dir: tmpDir }).catch((e) => e.message);
+        ok(/прошивки/.test(String(dlNone)), 'без файла прошивки скачивание отклоняется');
+
+        const fwFile = path.join(tmpDir, 'gates_relay-x4_v2-1.bin');
+        fs.writeFileSync(fwFile, payload);
+        const text = await uploadFirmwareTo('127.0.0.1', port, fwFile, { timeout: 5000 });
+        eq(text, 'OK', 'заливка прошивки на плату по /update возвращает OK');
+        ok(uploads === 1 && lastBody && lastBody.includes(payload) && lastBody.includes('gates_relay-x4_v2-1.bin'), 'тело запроса содержит файл прошивки');
+        let failMsg = '';
+        const failSrv = http.createServer((req, res) => { req.resume(); res.writeHead(200); res.end('FAIL'); });
+        await new Promise((r) => failSrv.listen(0, '127.0.0.1', r));
+        try {
+          await uploadFirmwareTo('127.0.0.1', failSrv.address().port, fwFile, { timeout: 5000 }).catch((e) => { failMsg = e.message; });
+          ok(/не приняла прошивку/.test(failMsg), 'ответ FAIL от платы считается ошибкой');
+        } finally {
+          failSrv.close();
+        }
+        await assert.rejects(() => uploadFirmwareTo('127.0.0.1', port, path.join(tmpDir, 'no-file.bin'), { timeout: 2000 }), 'отсутствие файла прошивки даёт ошибку');
+        passed++;
+      } finally {
+        srv.close();
+        fs.rmSync(tmpDir, { recursive: true, force: true });
+      }
+    }
+
     console.log(`OK: ${passed} проверок пройдено`);
   } finally {
     await mock.close();
