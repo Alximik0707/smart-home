@@ -4,7 +4,7 @@ const { app, BrowserWindow, ipcMain, Menu, shell, Tray, Notification, nativeImag
 const path = require('node:path');
 const fs = require('node:fs');
 const { EspClient, discover, probeHost } = require('./esp');
-const { checkForUpdate } = require('./update');
+const { checkForUpdate, downloadUpdate } = require('./update');
 const pkg = require('../package.json');
 
 const esp = new EspClient({
@@ -183,9 +183,54 @@ handle('app:setPrefs', async (patch = {}) => {
   return appPrefs();
 });
 
+function updateRepo() {
+  const envRepo = process.env.SMARTHOME_UPDATE_REPO;
+  return envRepo !== undefined ? envRepo : pkg.updateRepo || '';
+}
+
 handle('app:checkUpdate', async () => {
-  const repo = process.env.SMARTHOME_UPDATE_REPO || pkg.updateRepo || '';
-  return checkForUpdate({ current: app.getVersion(), repo });
+  return checkForUpdate({ current: app.getVersion(), repo: updateRepo() });
+});
+
+handle('app:downloadUpdate', async () => {
+  const info = await checkForUpdate({ current: app.getVersion(), repo: updateRepo() });
+  if (!info.configured) throw new Error('Проверка обновлений не настроена: укажите репозиторий GitHub в поле updateRepo файла package.json.');
+  if (!info.available) throw new Error(`Установлена последняя версия (${info.latest})`);
+  if (!info.installer) throw new Error('В последнем релизе нет файла установщика (.exe)');
+  const dir = path.join(app.getPath('temp'), 'smart-home-update');
+  let lastSent = 0;
+  const send = (p) => {
+    if (win && !win.isDestroyed()) win.webContents.send('app:updateProgress', p);
+  };
+  send({ phase: 'download', received: 0, total: info.installer.size || 0, percent: 0 });
+  let file;
+  try {
+    file = await downloadUpdate({
+      installer: info.installer,
+      dir,
+      onProgress: (p) => {
+        const now = Date.now();
+        if (p.percent !== lastSent || now - lastSent > 500) {
+          lastSent = p.percent;
+          send({ phase: 'download', ...p });
+        }
+      },
+    });
+  } catch (err) {
+    send({ phase: 'error', message: err && err.message ? err.message : String(err) });
+    throw err;
+  }
+  send({ phase: 'install', percent: 100 });
+  const openErr = await shell.openPath(file.path);
+  if (openErr) {
+    send({ phase: 'error', message: openErr });
+    throw new Error('Не удалось запустить установщик: ' + openErr);
+  }
+  setTimeout(() => {
+    isQuitting = true;
+    app.quit();
+  }, 1500);
+  return { started: true, name: file.name, version: info.latest };
 });
 
 handle('app:openUrl', async (url) => {

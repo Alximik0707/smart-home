@@ -7,6 +7,10 @@
  */
 
 const https = require('node:https');
+const http = require('node:http');
+const fs = require('node:fs');
+const path = require('node:path');
+const { URL } = require('node:url');
 
 function parseVersion(v) {
   const s = String(v || '').trim().replace(/^v/i, '');
@@ -79,6 +83,127 @@ function parseRelease(json) {
   };
 }
 
+/* Имя файла без путей и запрещённых в Windows символов. */
+function safeFileName(name, fallback = 'setup.exe') {
+  const base = String(name || '').split(/[\\/]/).pop();
+  const clean = base.replace(/[<>:"|?*\x00-\x1f]/g, '_').replace(/^[. ]+|[. ]+$/g, '');
+  return clean || fallback;
+}
+
+/* Из файлов релиза выбираем установщик (.exe). */
+function pickInstallerAsset(assets) {
+  const list = Array.isArray(assets) ? assets : [];
+  const exes = list.filter(
+    (a) =>
+      a &&
+      typeof a.name === 'string' &&
+      typeof a.browser_download_url === 'string' &&
+      /^https?:\/\//i.test(a.browser_download_url) &&
+      /\.exe$/i.test(a.name),
+  );
+  const pick = exes.find((a) => /setup/i.test(a.name)) || exes[0];
+  if (!pick) return null;
+  return {
+    name: safeFileName(pick.name),
+    url: pick.browser_download_url,
+    size: Number(pick.size) || 0,
+  };
+}
+
+/* Скачивает файл по ссылке (с переадресацией GitHub) и сообщает о прогрессе. */
+function downloadFile(url, dest, { onProgress, maxRedirects = 5, timeout = 30000 } = {}) {
+  return new Promise((resolve, reject) => {
+    let parsed;
+    try {
+      parsed = new URL(url);
+    } catch {
+      reject(new Error('Неверная ссылка на обновление'));
+      return;
+    }
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+      reject(new Error('Ссылка на обновление должна начинаться с http:// или https://'));
+      return;
+    }
+    const lib = parsed.protocol === 'http:' ? http : https;
+    const req = lib.get(
+      parsed,
+      { headers: { 'User-Agent': 'SmartHome-Desktop', Accept: 'application/octet-stream' } },
+      (res) => {
+        const code = res.statusCode || 0;
+        if ([301, 302, 303, 307, 308].includes(code) && res.headers.location) {
+          res.resume();
+          if (maxRedirects <= 0) {
+            reject(new Error('Слишком много переадресаций при скачивании'));
+            return;
+          }
+          let next;
+          try {
+            next = new URL(res.headers.location, parsed).href;
+          } catch {
+            reject(new Error('Неверная ссылка переадресации'));
+            return;
+          }
+          downloadFile(next, dest, { onProgress, maxRedirects: maxRedirects - 1, timeout }).then(resolve, reject);
+          return;
+        }
+        if (code !== 200) {
+          res.resume();
+          reject(new Error(`Не удалось скачать обновление: GitHub ответил кодом ${code}`));
+          return;
+        }
+        const total = Number(res.headers['content-length']) || 0;
+        let received = 0;
+        let lastPercent = -1;
+        let lastTime = 0;
+        const out = fs.createWriteStream(dest);
+        const fail = (err) => {
+          out.destroy();
+          fs.rm(dest, { force: true }, () => reject(err));
+        };
+        res.on('data', (chunk) => {
+          received += chunk.length;
+          const now = Date.now();
+          const percent = total ? Math.floor((received / total) * 100) : -1;
+          if (onProgress && (percent !== lastPercent || now - lastTime > 500)) {
+            lastPercent = percent;
+            lastTime = now;
+            try {
+              onProgress({ received, total, percent: Math.max(0, percent) });
+            } catch {
+              /* ошибка показа прогресса не мешает скачиванию */
+            }
+          }
+        });
+        res.on('aborted', () => fail(new Error('Скачивание прервано')));
+        res.on('error', (err) => fail(new Error('Ошибка сети при скачивании: ' + (err.message || err))));
+        out.on('error', (err) => fail(new Error('Не удалось сохранить файл: ' + (err.message || err))));
+        out.on('finish', () => {
+          if (total && received !== total) {
+            fs.rm(dest, { force: true }, () => reject(new Error('Файл скачался не полностью')));
+            return;
+          }
+          resolve({ bytes: received });
+        });
+        res.pipe(out);
+      },
+    );
+    req.setTimeout(timeout, () => req.destroy(new Error('таймаут скачивания обновления')));
+    req.on('error', (err) => reject(new Error('Ошибка сети при скачивании: ' + (err.message || err))));
+  });
+}
+
+/* Скачивает установщик обновления в папку dir. */
+async function downloadUpdate({ installer, dir, onProgress, download = downloadFile } = {}) {
+  if (!installer || !installer.url) throw new Error('В релизе нет установщика обновления');
+  const name = safeFileName(installer.name);
+  if (!/\.exe$/i.test(name)) throw new Error('Файл обновления должен быть установщиком .exe');
+  if (!dir) throw new Error('Не указана папка для скачивания');
+  await fs.promises.mkdir(dir, { recursive: true });
+  const dest = path.join(dir, name);
+  const res = await download(installer.url, dest, { onProgress });
+  return { path: dest, name, bytes: res && res.bytes ? res.bytes : undefined };
+}
+
 async function checkForUpdate({ current, repo, request = httpsGetJson }) {
   const currentVersion = String(current || '').replace(/^v/i, '');
   if (!repo) return { configured: false, current: currentVersion };
@@ -97,7 +222,19 @@ async function checkForUpdate({ current, repo, request = httpsGetJson }) {
     url: rel.url,
     notes: rel.notes,
     publishedAt: rel.publishedAt,
+    installer: pickInstallerAsset(res.json && res.json.assets),
   };
 }
 
-module.exports = { parseVersion, compareVersions, isNewer, buildLatestUrl, parseRelease, checkForUpdate };
+module.exports = {
+  parseVersion,
+  compareVersions,
+  isNewer,
+  buildLatestUrl,
+  parseRelease,
+  pickInstallerAsset,
+  safeFileName,
+  downloadFile,
+  downloadUpdate,
+  checkForUpdate,
+};

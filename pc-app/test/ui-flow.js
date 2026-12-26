@@ -26,6 +26,7 @@ async function main() {
   st = mock.state;
   process.env.SMARTHOME_ESP_IP = '127.0.0.1';
   process.env.SMARTHOME_ESP_PORT = '18082';
+  process.env.SMARTHOME_UPDATE_REPO = ''; /* проверка обновлений выключена для теста */
   require('../electron/main.js');
 
   await app.whenReady();
@@ -300,6 +301,10 @@ async function main() {
   await js("document.querySelector('#aboutUpdate').click()");
   await waitFor("document.querySelector('#aboutUpdateStatus').textContent.includes('не настроена')", 'сообщение о ненастроенной проверке обновлений');
   ok(true, 'кнопка «Проверить обновления» отвечает, если репозиторий не задан');
+  ok(
+    await js("typeof window.espApi.downloadUpdate === 'function' && typeof window.espApi.onUpdateProgress === 'function'"),
+    'в интерфейсе есть скачивание установки обновления',
+  );
   await js("document.querySelector('.modal [data-close]').click()");
   await sleep(150);
 

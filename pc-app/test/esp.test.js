@@ -3,6 +3,10 @@
 /* Проверка клиента платы (electron/esp.js) на имитации прошивки SunnyDisplay. */
 
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const http = require('node:http');
 const { startMock } = require('./mock-esp');
 const { EspClient, probeHost, localSubnets } = require('../electron/esp');
 
@@ -382,6 +386,68 @@ async function main() {
       let missing = '';
       try { await checkForUpdate({ current: '1.0.10', repo: 'Alximik/smart-home', request: async () => ({ status: 404, json: null }) }); } catch (e) { missing = e.message; }
       ok(/Релизы/.test(missing), 'отсутствие релизов сообщается понятно');
+
+      /* ---------- скачивание и установка обновления ---------- */
+      const { pickInstallerAsset, safeFileName, downloadUpdate } = require('../electron/update');
+      eq(
+        pickInstallerAsset([
+          { name: 'latest.yml', browser_download_url: 'https://github.com/a/b/latest.yml', size: 100 },
+          { name: 'Setup.1.2.0.exe', browser_download_url: 'https://github.com/a/b/Setup.1.2.0.exe', size: 1000 },
+          { name: 'Setup.1.2.0.exe.blockmap', browser_download_url: 'https://github.com/a/b/x.blockmap', size: 10 },
+        ]),
+        { name: 'Setup.1.2.0.exe', url: 'https://github.com/a/b/Setup.1.2.0.exe', size: 1000 },
+        'из файлов релиза выбирается установщик .exe',
+      );
+      eq(pickInstallerAsset([{ name: 'latest.yml', browser_download_url: 'https://github.com/a/b/latest.yml' }]), null, 'без .exe установщика нет');
+      eq(pickInstallerAsset(null), null, 'пустой список файлов не ломает выбор');
+      eq(safeFileName('../../зло.exe'), 'зло.exe', 'имя файла очищается от путей');
+      eq(safeFileName(''), 'setup.exe', 'пустое имя заменяется на setup.exe');
+
+      const payload = Buffer.alloc(300000, 7);
+      const srv = http.createServer((req, res) => {
+        if (req.url === '/redir') {
+          res.writeHead(302, { Location: '/file.exe' });
+          res.end();
+          return;
+        }
+        if (req.url === '/file.exe') {
+          res.writeHead(200, { 'Content-Type': 'application/octet-stream', 'Content-Length': payload.length });
+          res.end(payload);
+          return;
+        }
+        res.writeHead(404);
+        res.end();
+      });
+      await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+      const port = srv.address().port;
+      const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'smarthome-upd-'));
+      try {
+        const relJson = {
+          tag_name: 'v1.2.0',
+          html_url: 'https://github.com/Alximik/smart-home/releases/tag/v1.2.0',
+          body: 'Новости',
+          assets: [{ name: 'Setup.1.2.0.exe', browser_download_url: `http://127.0.0.1:${port}/redir`, size: payload.length }],
+        };
+        const found = await checkForUpdate({ current: '1.0.10', repo: 'Alximik/smart-home', request: async () => ({ status: 200, json: relJson }) });
+        ok(found.installer && found.installer.name === 'Setup.1.2.0.exe' && /\/redir$/.test(found.installer.url), 'проверка обновлений возвращает установщик релиза');
+        let events = 0;
+        const dl = await downloadUpdate({ installer: found.installer, dir: tmpDir, onProgress: () => { events++; } });
+        const got = fs.readFileSync(dl.path);
+        ok(got.length === payload.length && got[0] === 7 && got[got.length - 1] === 7, 'установщик скачан целиком по переадресации GitHub');
+        ok(events > 0, 'во время скачивания сообщается прогресс');
+        let bad = '';
+        try { await downloadUpdate({ installer: { name: 'Setup.exe', url: `http://127.0.0.1:${port}/missing.exe` }, dir: tmpDir }); } catch (e) { bad = e.message; }
+        ok(/кодом 404/.test(bad), 'ошибка скачивания сообщается понятно');
+        let none = '';
+        try { await downloadUpdate({ installer: null, dir: tmpDir }); } catch (e) { none = e.message; }
+        ok(/установщика/.test(none), 'без установщика скачивание отклоняется');
+        let badName = '';
+        try { await downloadUpdate({ installer: { name: 'notes.txt', url: 'https://github.com/a/b/notes.txt' }, dir: tmpDir }); } catch (e) { badName = e.message; }
+        ok(/\.exe/.test(badName), 'не-.exe файл не принимается за установщик');
+      } finally {
+        srv.close();
+        fs.rmSync(tmpDir, { recursive: true, force: true });
+      }
     }
 
     console.log(`OK: ${passed} проверок пройдено`);

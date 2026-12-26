@@ -2967,6 +2967,38 @@ function bindEvents() {
             }
             if (info.available) {
               status.textContent = `Доступна новая версия ${info.latest}. `;
+              if (info.installer) {
+                const dl = document.createElement('button');
+                dl.type = 'button';
+                dl.className = 'btn primary sm';
+                dl.id = 'aboutDownload';
+                dl.textContent = 'Скачать и установить';
+                dl.addEventListener('click', async () => {
+                  dl.disabled = true;
+                  btn.disabled = true;
+                  status.textContent = 'Скачивание обновления… 0%';
+                  const off =
+                    window.espApi && typeof window.espApi.onUpdateProgress === 'function'
+                      ? window.espApi.onUpdateProgress((p) => {
+                          if (!p) return;
+                          if (p.phase === 'download') status.textContent = `Скачивание обновления… ${p.percent || 0}%`;
+                          else if (p.phase === 'install') status.textContent = 'Установщик запущен. Программа закроется и обновится.';
+                        })
+                      : () => {};
+                  try {
+                    const res = await api('downloadUpdate');
+                    status.textContent = `Установщик ${res && res.name ? res.name : ''} запущен. Программа закроется и обновится до версии ${res && res.version ? res.version : info.latest}.`;
+                  } catch (err) {
+                    status.textContent = err.message;
+                    dl.disabled = false;
+                    btn.disabled = false;
+                  } finally {
+                    off();
+                  }
+                });
+                status.appendChild(dl);
+                status.appendChild(document.createTextNode(' '));
+              }
               if (info.url) {
                 const link = document.createElement('button');
                 link.type = 'button';
