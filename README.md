@@ -51,13 +51,18 @@ npm run build
 
 ## Git и CI
 
-Корень `C:\myproject` — git-репозиторий (ветка `main`). Папка `sunny-display` — отдельный
-репозиторий и в корневой не входит. Тяжёлые файлы (`node_modules`, `pc-app/dist`,
-`pc-app/releases`, `.pio`, установщики флешера) в git не попадают — см. `.gitignore`.
+Корень `C:\myproject` — git-репозиторий (ветка `main`), выложен на GitHub:
+https://github.com/Alximik0707/smart-home. Папка `sunny-display` — отдельный
+репозиторий и в корневой не входит; его удалённый адрес:
+https://github.com/Alximik0707/sunny-display. Тяжёлые файлы (`node_modules`,
+`pc-app/dist`, `pc-app/releases`, `.pio`, установщики флешера) в git не попадают — см.
+`.gitignore`.
 
 `.github/workflows/ci.yml` запускает модульные тесты приложения и сборку ворот. Сборка
 дисплея включается, если `sunny-display` добавить в корневой репозиторий (например, подмодулем).
-Для работы CI нужно выложить репозиторий на GitHub и сделать push.
+
+Версии программы для проверки обновлений берутся из релизов GitHub
+(`Alximik0707/smart-home`, тег вида `v1.0.13`).
 
 ## Документация
 
